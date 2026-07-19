@@ -1,0 +1,940 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Heptabase 卡片時間軸</title>
+<style>
+  * { box-sizing: border-box; min-width: 0; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface: #1a1a19; --surface-2: #222220;
+    --ink: #ffffff; --ink-2: #c3c2b7; --muted: #898781;
+    --grid: #2c2c2a; --baseline: #383835;
+    --card: #3987e5; --card-dim: #1c5cab; --link: #c98500; --link-hi: #eda100;
+    --border: rgba(255,255,255,.10);
+    font: 13px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: var(--page); color: var(--ink-2);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  header {
+    display: flex; align-items: center; gap: 12px;
+    padding: 8px 14px; border-bottom: 1px solid var(--border); flex: none;
+  }
+  header h1 { font-size: 15px; margin: 0; color: var(--ink); font-weight: 600; }
+  header .stat { color: var(--muted); }
+  header .spacer { flex: 1; }
+  #modes { display: flex; gap: 2px; background: var(--surface-2); border-radius: 8px; padding: 2px; }
+  #modes button { border: none; background: transparent; border-radius: 6px; padding: 3px 12px; }
+  #modes button.on { background: var(--page); color: var(--ink); }
+  button {
+    font: inherit; color: var(--ink-2); background: var(--surface-2);
+    border: 1px solid var(--border); border-radius: 6px;
+    padding: 3px 10px; cursor: pointer;
+  }
+  button:hover { color: var(--ink); }
+  input[type=text], input[type=number] {
+    font: inherit; color: var(--ink); background: var(--page);
+    border: 1px solid var(--baseline); border-radius: 6px; padding: 4px 8px;
+  }
+  input[type=text] { width: 100%; }
+  input[type=number] { width: 60px; padding: 2px 6px; }
+  input:focus { outline: 1px solid var(--card); }
+  label { cursor: pointer; }
+
+  #layout { flex: 1; display: flex; overflow: hidden; }
+
+  /* ── 左側挑卡欄 ── */
+  #side {
+    width: 300px; flex: none; border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; overflow-y: auto; padding: 10px;
+    gap: 12px; background: var(--surface);
+  }
+  .sec h2 { font-size: 12px; margin: 0 0 6px; color: var(--muted); letter-spacing: .04em; font-weight: 600; }
+  .picklist { max-height: 200px; overflow-y: auto; margin-top: 6px; }
+  .pick { display: flex; align-items: center; gap: 6px; padding: 2px 4px; border-radius: 4px; white-space: nowrap; }
+  .pick:hover { background: var(--surface-2); }
+  .pick span { overflow: hidden; text-overflow: ellipsis; flex: 1; }
+  .pick .n { flex: none; color: var(--muted); font-size: 11px; }
+  #selbar {
+    position: sticky; bottom: -10px; margin: auto -10px -10px; padding: 10px;
+    background: var(--surface); border-top: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  #selbar .row, .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  #selcount { color: var(--ink); font-weight: 600; }
+
+  /* ── 主區 ── */
+  #main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+  .toolbar {
+    display: flex; align-items: center; gap: 10px; padding: 6px 12px;
+    border-bottom: 1px solid var(--border); flex: none; color: var(--muted);
+  }
+  .toolbar .spacer { flex: 1; }
+  #axis { flex: none; display: block; background: var(--page); }
+  #plotwrap { flex: 1; overflow-y: auto; overflow-x: hidden; position: relative; }
+  #plot { display: block; }
+  #plot .rowband:hover { fill: var(--surface); }
+  .empty {
+    position: absolute; inset: 0; display: flex; align-items: center;
+    justify-content: center; color: var(--muted); pointer-events: none;
+    text-align: center; padding: 0 40px;
+  }
+  #tip {
+    position: fixed; z-index: 10; pointer-events: none; display: none;
+    background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: 6px; padding: 6px 10px; max-width: 340px;
+    box-shadow: 0 4px 16px rgba(0,0,0,.5);
+  }
+  #tip b { color: var(--ink); }
+  #tip .d { color: var(--muted); font-size: 12px; }
+  #tip .tr-row { display: flex; align-items: center; gap: 6px; }
+  .swatch { width: 9px; height: 9px; border-radius: 2px; flex: none; display: inline-block; }
+
+  /* ── 近期活動 ── */
+  #actwrap { flex: 1; overflow-y: auto; padding: 10px 16px; display: none; }
+  .day-h { color: var(--ink); font-weight: 600; margin: 14px 0 4px; position: sticky; top: -10px; background: var(--page); padding: 4px 0; }
+  .act-row {
+    display: flex; align-items: baseline; gap: 8px; padding: 4px 6px;
+    border-radius: 6px; cursor: pointer; flex-wrap: wrap;
+  }
+  .act-row:hover { background: var(--surface); }
+  .badge { flex: none; font-size: 11px; border-radius: 4px; padding: 0 6px; }
+  .badge.c { color: #7db8f0; background: rgba(57,135,229,.18); }
+  .badge.e { color: var(--ink-2); background: var(--surface-2); }
+  .act-title { color: var(--ink); }
+  .act-time { color: var(--muted); font-size: 11px; }
+  .chip {
+    font-size: 11px; color: var(--ink-2); background: var(--surface-2);
+    border: 1px solid var(--border); border-radius: 10px; padding: 0 7px;
+  }
+
+  /* ── 增長趨勢 ── */
+  #trendwrap { flex: 1; display: none; flex-direction: column; overflow: hidden; position: relative; }
+  #trend-legend { display: flex; gap: 6px 14px; flex-wrap: wrap; padding: 8px 14px 0; max-height: 92px; overflow-y: auto; flex: none; }
+  .lg { display: flex; align-items: center; gap: 6px; }
+  .lg b { color: var(--ink); font-weight: 500; }
+  .lg .n { color: var(--muted); }
+  .lg.drillable { cursor: pointer; }
+  .lg.drillable:hover b { text-decoration: underline; }
+  #trend { flex: 1; display: block; }
+
+  /* ── 右側預覽 ── */
+  #preview {
+    width: 340px; flex: none; border-left: 1px solid var(--border);
+    background: var(--surface); overflow-y: auto; padding: 12px; display: none;
+  }
+  #preview.open { display: block; }
+  #preview h3 { margin: 0 24px 4px 0; color: var(--ink); font-size: 14px; }
+  #preview .d { color: var(--muted); font-size: 12px; margin-bottom: 8px; }
+  #preview pre {
+    white-space: pre-wrap; word-break: break-word; font: 12px/1.6 inherit;
+    color: var(--ink-2); background: var(--page); border-radius: 6px;
+    padding: 8px; max-height: 45vh; overflow-y: auto;
+  }
+  #preview .links a { display: block; color: var(--card); cursor: pointer; padding: 1px 0; text-decoration: none; }
+  #preview .links a:hover { text-decoration: underline; }
+  #pv-close { position: absolute; }
+  .lk-h { color: var(--muted); font-size: 12px; margin: 10px 0 2px; font-weight: 600; }
+</style>
+
+<header>
+  <h1>Heptabase 卡片時間軸</h1>
+  <nav id="modes">
+    <button data-m="timeline" class="on">時間軸</button>
+    <button data-m="activity">近期活動</button>
+    <button data-m="trend">增長趨勢</button>
+  </nav>
+  <span class="stat" id="libstat">載入卡片庫…</span>
+  <span class="spacer"></span>
+  <button id="btn-refresh" title="重新從 Heptabase 讀取卡片庫與索引">重新整理</button>
+</header>
+
+<div id="layout">
+  <aside id="side">
+    <div class="sec">
+      <h2>標籤</h2>
+      <input type="text" id="tagfilter" placeholder="過濾標籤名稱…">
+      <div class="picklist" id="taglist"></div>
+    </div>
+    <div class="sec">
+      <h2>白板</h2>
+      <input type="text" id="wbfilter" placeholder="過濾白板名稱…">
+      <div class="row" style="margin-top:4px"><button id="btn-wbselall">全選（篩選後的）白板</button></div>
+      <div class="picklist" id="wblist"></div>
+    </div>
+    <div class="sec">
+      <h2>搜尋卡片</h2>
+      <input type="text" id="search" placeholder="搜尋標題後逐張勾選…">
+      <div class="row" style="margin-top:4px"><button id="btn-selall">全選結果</button></div>
+      <div class="picklist" id="searchlist"></div>
+    </div>
+    <div id="selbar">
+      <div class="row">
+        <span id="selcount">已選 0 張</span>
+        <button id="btn-clear">清空</button>
+      </div>
+      <div class="row">
+        <label><input type="checkbox" id="opt-links" checked> 畫引用連線</label>
+        <label>排序
+          <select id="opt-sort">
+            <option value="createdTime">建立時間</option>
+            <option value="lastEditedTime">最後編輯</option>
+          </select>
+        </label>
+      </div>
+    </div>
+  </aside>
+
+  <div id="main">
+    <!-- 時間軸 -->
+    <div class="toolbar" id="tb-timeline">
+      <button id="btn-fit">縮放至全部</button>
+      <span>Ctrl+滾輪縮放時間軸 · 拖曳平移 · 點卡片看內容</span>
+      <span class="spacer"></span>
+      <span id="linkstat"></span>
+    </div>
+    <svg id="axis" height="30"></svg>
+    <div id="plotwrap">
+      <svg id="plot"></svg>
+      <div class="empty" id="empty">從左側挑卡：勾選標籤或白板把整群卡放上時間軸，<br>或搜尋標題逐張勾選。</div>
+    </div>
+
+    <!-- 近期活動 -->
+    <div class="toolbar" id="tb-activity" style="display:none">
+      <label>最近 <input type="number" id="act-days" value="7" min="1" max="3650"> 天</label>
+      <button data-d="7">7</button><button data-d="14">14</button>
+      <button data-d="30">30</button><button data-d="90">90</button>
+      <label><input type="checkbox" id="act-c" checked> 新增</label>
+      <label><input type="checkbox" id="act-e" checked> 編輯</label>
+      <span class="spacer"></span>
+      <span id="actstat"></span>
+    </div>
+    <div id="actwrap"></div>
+
+    <!-- 增長趨勢 -->
+    <div class="toolbar" id="tb-trend" style="display:none">
+      <button id="btn-trend-back" style="display:none">◀ 上一頁</button>
+      <span id="trend-breadcrumb" style="color:var(--ink)"></span>
+      <span>在左側勾選標籤／白板作為折線 · 點圖例或折線可下鑽子白板／子標籤</span>
+      <span class="spacer"></span>
+      <span id="trendstat"></span>
+    </div>
+    <div id="trendwrap">
+      <div id="trend-legend"></div>
+      <svg id="trend"></svg>
+      <div class="empty" id="trend-empty">在左側勾選標籤或白板，畫出各自的卡片數累計曲線。</div>
+    </div>
+  </div>
+
+  <aside id="preview">
+    <button id="pv-close" style="float:right">✕</button>
+    <div id="pv-body"></div>
+  </aside>
+</div>
+
+<div id="tip"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const SVGNS = "http://www.w3.org/2000/svg";
+const GUT = 230, ROWH = 26, AXH = 30;
+const PALETTE = ["#3987e5","#199e70","#c98500","#008300","#9085e9","#e66767","#d55181","#d95926"];
+
+// ── 狀態 ──
+let mode = "timeline";
+let allCards = new Map();
+let selected = new Map();          // id → Set(來源鍵)
+let links = new Map();
+let rows = [], rowIndex = new Map();
+let t0 = 0, t1 = 1, plotW = 800;
+let idx = null;                    // /api/index 結果
+let cardTags = new Map(), cardWbs = new Map();   // cardId → [name]
+let checkOrder = [];               // 趨勢線色盤：勾選順序（決定顏色分配次序）
+let trendHistory = [];             // 下鑽導覽堆疊：{selected, checkOrder, breadcrumb} 快照
+let trendBreadcrumb = [];          // 目前下鑽路徑（名稱陣列）
+
+const fmt = ts => new Date(ts).toLocaleString("zh-TW", {year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"});
+const fmtD = ts => new Date(ts).toLocaleDateString("zh-TW");
+const fmtT = ts => new Date(ts).toLocaleTimeString("zh-TW", {hour:"2-digit",minute:"2-digit"});
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const j = await r.json();
+  if (j.error) throw new Error(j.error);
+  return j;
+}
+
+// ── 模式切換 ──
+for (const b of $("modes").querySelectorAll("button"))
+  b.onclick = () => switchMode(b.dataset.m);
+function switchMode(m) {
+  mode = m;
+  for (const b of $("modes").querySelectorAll("button"))
+    b.classList.toggle("on", b.dataset.m === m);
+  const show = (el, on, flex) => el.style.display = on ? (flex || "") : "none";
+  show($("tb-timeline"), m === "timeline"); show($("axis"), m === "timeline");
+  show($("plotwrap"), m === "timeline");
+  show($("tb-activity"), m === "activity", "flex"); show($("actwrap"), m === "activity", "block");
+  show($("tb-trend"), m === "trend", "flex"); show($("trendwrap"), m === "trend", "flex");
+  if (m === "timeline") onSelectionChange();   // 選取可能在其他模式變過，重算列
+  if (m === "activity") ensureIndex().then(renderActivity);
+  if (m === "trend") ensureIndex().then(renderTrend);
+}
+
+// ── 索引（標籤/白板 → 卡片）──
+let idxPromise = null;
+function ensureIndex(refresh) {
+  if (idx && !refresh) return Promise.resolve(idx);
+  if (idxPromise && !refresh) return idxPromise;
+  const stat = mode === "trend" ? $("trendstat") : $("actstat");
+  stat.textContent = "建立標籤/白板索引…（首次約 1 分鐘）";
+  idxPromise = api("/api/index" + (refresh ? "?refresh=1" : "")).then(d => {
+    idx = d;
+    cardTags = new Map(); cardWbs = new Map();
+    for (const t of idx.tags) {
+      groupCache.set("tag:" + t.id, t.cardIds);
+      for (const cid of t.cardIds) {
+        if (!cardTags.has(cid)) cardTags.set(cid, []);
+        cardTags.get(cid).push(t.name);
+      }
+    }
+    for (const w of idx.whiteboards) {
+      groupCache.set("wb:" + w.id, w.cardIds);
+      for (const cid of w.cardIds) {
+        if (!cardWbs.has(cid)) cardWbs.set(cid, []);
+        cardWbs.get(cid).push(w.name);
+      }
+    }
+    $("actstat").textContent = ""; $("trendstat").textContent = `索引時間 ${idx.builtAt.replace("T"," ")}`;
+    return idx;
+  }).catch(e => {
+    stat.textContent = "索引失敗：" + e.message;
+    idxPromise = null;
+    throw e;
+  });
+  return idxPromise;
+}
+
+// ── 載入基礎資料 ──
+async function loadLibrary(refresh) {
+  $("libstat").textContent = "載入卡片庫…";
+  const d = await api("/api/cards" + (refresh ? "?refresh=1" : ""));
+  allCards = new Map(d.cards.map(c => [c.id, c]));
+  $("libstat").textContent = `卡片庫共 ${d.total} 張`;
+  renderSearch();
+}
+async function loadTags() {
+  const d = await api("/api/tags");
+  const tags = (d.tags || []).sort((a,b) => a.name.localeCompare(b.name, "zh-TW"));
+  $("taglist").innerHTML = "";
+  for (const t of tags)
+    $("taglist").appendChild(pickRow(t.name, "tag:" + t.id, async () => {
+      const r = await api("/api/tag-cards?id=" + t.id);
+      return (r.cards || []).map(c => c.id);
+    }));
+  bindFilter("tagfilter", "taglist");
+}
+async function loadWhiteboards() {
+  const d = await api("/api/whiteboards");
+  const wbs = (d.whiteboards || []).sort((a,b) => a.name.localeCompare(b.name, "zh-TW"));
+  $("wblist").innerHTML = "";
+  for (const w of wbs)
+    $("wblist").appendChild(pickRow(w.name, "wb:" + w.id, async () => {
+      const r = await api("/api/whiteboard-cards?id=" + w.id);
+      return (r.cards || []).map(c => c.cardId);
+    }));
+  bindFilter("wbfilter", "wblist");
+}
+function bindFilter(inputId, listId) {
+  $(inputId).oninput = () => {
+    const q = $(inputId).value.toLowerCase();
+    for (const el of $(listId).children)
+      el.style.display = el.dataset.name.toLowerCase().includes(q) ? "" : "none";
+  };
+}
+function pickRow(name, key, fetchIds) {
+  const div = document.createElement("label");
+  div.className = "pick"; div.dataset.name = name; div.dataset.key = key; div.title = name;
+  const cb = document.createElement("input");
+  cb.type = "checkbox"; cb.dataset.key = key;
+  const sp = document.createElement("span"); sp.textContent = name;
+  const n = document.createElement("span"); n.className = "n";
+  div.append(cb, sp, n);
+  cb.onchange = async () => {
+    cb.disabled = true;
+    try { await toggleGroup(key, cb.checked, fetchIds); }
+    catch (e) { alert(e.message); cb.checked = !cb.checked; }
+    cb.disabled = false;
+    n.textContent = cb.checked ? groupCount(key) + " 張" : "";
+  };
+  return div;
+}
+const groupCache = new Map();
+function groupIds(key) {
+  // 索引就緒後，父白板/父標籤含所有子孫層的卡片
+  if (idx) {
+    const i = key.indexOf(":");
+    return [...descendantsCardSet(key.slice(0, i), key.slice(i + 1))];
+  }
+  return groupCache.get(key) || [];
+}
+function groupCount(key) { return groupIds(key).filter(id => allCards.has(id)).length; }
+async function applyGroup(key, on, fetchIds) {
+  if (on) {
+    if (!idx && !groupCache.has(key)) groupCache.set(key, await fetchIds());
+    for (const id of groupIds(key)) {
+      if (!allCards.has(id)) continue;
+      if (!selected.has(id)) selected.set(id, new Set());
+      selected.get(id).add(key);
+    }
+    if (!checkOrder.includes(key)) checkOrder.push(key);
+  } else {
+    for (const [id, srcs] of selected) {
+      srcs.delete(key);
+      if (!srcs.size) selected.delete(id);
+    }
+    checkOrder = checkOrder.filter(k => k !== key);
+  }
+}
+async function toggleGroup(key, on, fetchIds) {
+  await applyGroup(key, on, fetchIds);
+  onSelectionChange();
+}
+
+// ── 搜尋＋手動勾選 ──
+function renderSearch() {
+  const q = $("search").value.trim().toLowerCase();
+  const box = $("searchlist"); box.innerHTML = "";
+  if (!q) return;
+  const hits = [...allCards.values()]
+    .filter(c => (c.title || "").toLowerCase().includes(q)).slice(0, 100);
+  for (const c of hits) {
+    const div = document.createElement("label");
+    div.className = "pick"; div.title = c.title;
+    const cb = document.createElement("input");
+    cb.type = "checkbox"; cb.checked = selected.has(c.id);
+    const sp = document.createElement("span"); sp.textContent = c.title || "(無標題)";
+    const n = document.createElement("span"); n.className = "n"; n.textContent = fmtD(c.createdTime);
+    div.append(cb, sp, n);
+    cb.onchange = () => toggleManual(c.id, cb.checked);
+    box.appendChild(div);
+  }
+  if (!hits.length) box.innerHTML = '<div class="pick" style="color:var(--muted)">無符合</div>';
+}
+function toggleManual(id, on) {
+  if (on) {
+    if (!selected.has(id)) selected.set(id, new Set());
+    selected.get(id).add("manual");
+  } else selected.delete(id);
+  onSelectionChange();
+}
+$("search").oninput = renderSearch;
+$("btn-selall").onclick = () => {
+  for (const cb of $("searchlist").querySelectorAll("input"))
+    if (!cb.checked) { cb.checked = true; cb.onchange(); }
+};
+$("btn-wbselall").onclick = async () => {
+  await ensureIndex();
+  for (const row of [...$("wblist").children].filter(el => el.style.display !== "none")) {
+    const cb = row.querySelector("input");
+    if (cb.checked) continue;
+    cb.checked = true;
+    await applyGroup(cb.dataset.key, true);
+    row.querySelector(".n").textContent = groupCount(cb.dataset.key) + " 張";
+  }
+  onSelectionChange();
+};
+
+// ── 選取變更 ──
+let linkTimer = null;
+function onSelectionChange() {
+  $("selcount").textContent = `已選 ${selected.size} 張`;
+  if (mode === "trend") { renderTrend(); return; }
+  computeRows();
+  fitDomain();
+  render();
+  clearTimeout(linkTimer);
+  if ($("opt-links").checked && selected.size)
+    linkTimer = setTimeout(fetchLinks, 400);
+}
+function computeRows() {
+  const key = $("opt-sort").value;
+  rows = [...selected.keys()].map(id => allCards.get(id)).filter(Boolean)
+    .sort((a,b) => new Date(a[key]) - new Date(b[key]));
+  rowIndex = new Map(rows.map((c,i) => [c.id, i]));
+}
+async function fetchLinks() {
+  const ids = rows.filter(c => c.objectType === "note" && !links.has(c.id)).map(c => c.id);
+  if (ids.length) {
+    $("linkstat").textContent = `解析引用中…（${ids.length} 張）`;
+    try {
+      const d = await api("/api/links", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ids})});
+      for (const id of ids) links.set(id, d.links[id] || []);
+    } catch (e) { $("linkstat").textContent = "連線解析失敗：" + e.message; return; }
+  }
+  const cnt = visibleEdges().length;
+  $("linkstat").textContent = cnt ? `引用連線 ${cnt} 條` : "選中卡片間無引用連線";
+  render();
+}
+function visibleEdges() {
+  const out = [];
+  if (!$("opt-links").checked) return out;
+  for (const c of rows)
+    for (const t of (links.get(c.id) || []))
+      if (rowIndex.has(t)) out.push([c.id, t]);
+  return out;
+}
+
+// ── 時間軸幾何 ──
+function fitDomain() {
+  if (!rows.length) return;
+  let lo = Infinity, hi = -Infinity;
+  for (const c of rows) {
+    lo = Math.min(lo, +new Date(c.createdTime));
+    hi = Math.max(hi, +new Date(c.lastEditedTime || c.createdTime));
+  }
+  const pad = Math.max((hi - lo) * 0.04, 36e5);
+  t0 = lo - pad; t1 = hi + pad;
+}
+const X = t => GUT + (t - t0) / (t1 - t0) * (plotW - GUT - 12);
+const Y = i => i * ROWH + ROWH / 2;
+
+function ticks(a, b) {
+  const span = b - a, out = [], DAY = 864e5;
+  let unit, step;
+  if (span > DAY * 900) { unit = "year"; step = 1; }
+  else if (span > DAY * 240) { unit = "month"; step = span > DAY * 500 ? 3 : 1; }
+  else if (span > DAY * 40) { unit = "week"; step = 1; }
+  else if (span > DAY * 3) { unit = "day"; step = 1; }
+  else { unit = "hour"; step = span > DAY ? 6 : (span > DAY/4 ? 2 : 1); }
+  const d = new Date(a);
+  d.setMinutes(0,0,0);
+  if (unit !== "hour") d.setHours(0);
+  if (unit === "week") d.setDate(d.getDate() - d.getDay());
+  if (unit === "month") d.setDate(1);
+  if (unit === "year") { d.setMonth(0); d.setDate(1); }
+  while (+d <= b) {
+    if (+d >= a) {
+      let label;
+      if (unit === "year") label = d.getFullYear() + "";
+      else if (unit === "month") label = `${d.getFullYear()}/${d.getMonth()+1}`;
+      else if (unit === "hour") label = `${d.getHours()}:00`;
+      else label = `${d.getMonth()+1}/${d.getDate()}`;
+      out.push([+d, label]);
+    }
+    if (unit === "year") d.setFullYear(d.getFullYear() + step);
+    else if (unit === "month") d.setMonth(d.getMonth() + step);
+    else if (unit === "week") d.setDate(d.getDate() + 7);
+    else if (unit === "day") d.setDate(d.getDate() + step);
+    else d.setHours(d.getHours() + step);
+  }
+  return out;
+}
+
+// ── 時間軸繪圖 ──
+function el(name, attrs, parent) {
+  const e = document.createElementNS(SVGNS, name);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function render() {
+  if (mode !== "timeline") return;
+  plotW = $("plotwrap").clientWidth;
+  const axis = $("axis"), plot = $("plot");
+  axis.setAttribute("width", plotW);
+  plot.setAttribute("width", plotW);
+  plot.setAttribute("height", Math.max(rows.length * ROWH + 10, 40));
+  axis.innerHTML = ""; plot.innerHTML = "";
+  $("empty").style.display = rows.length ? "none" : "flex";
+  if (!rows.length) { $("linkstat").textContent = ""; return; }
+
+  el("line", {x1:GUT, y1:AXH-1, x2:plotW, y2:AXH-1, stroke:"var(--baseline)"}, axis);
+  for (const [t, label] of ticks(t0, t1)) {
+    const x = X(t);
+    if (x < GUT || x > plotW) continue;
+    el("line", {x1:x, y1:18, x2:x, y2:AXH, stroke:"var(--baseline)"}, axis);
+    const tx = el("text", {x:x+3, y:14, fill:"var(--muted)", "font-size":11}, axis);
+    tx.textContent = label;
+    el("line", {x1:x, y1:0, x2:x, y2:rows.length*ROWH, stroke:"var(--grid)"}, plot);
+  }
+  const now = Date.now();
+  if (now > t0 && now < t1)
+    el("line", {x1:X(now), y1:0, x2:X(now), y2:rows.length*ROWH, stroke:"var(--muted)", "stroke-dasharray":"3 4"}, plot);
+
+  const edgeLayer = el("g", {}, plot);
+  for (let i = 0; i < rows.length; i++) {
+    const c = rows[i], y = Y(i);
+    const g = el("g", {class:"cardrow", "data-id":c.id, cursor:"pointer"}, plot);
+    el("rect", {class:"rowband", x:0, y:i*ROWH, width:plotW, height:ROWH, fill:"transparent"}, g);
+    const title = el("text", {x:8, y:y+4, fill:"var(--ink-2)", "font-size":12.5}, g);
+    title.textContent = truncate(c.title || "(無標題)", 15);
+    const t = el("title", {}, g);
+    t.textContent = `${c.title}\n建立 ${fmt(c.createdTime)}\n最後編輯 ${fmt(c.lastEditedTime)}`;
+    const xa = Math.max(X(+new Date(c.createdTime)), GUT);
+    const xb = Math.min(X(+new Date(c.lastEditedTime || c.createdTime)), plotW);
+    if (xb - xa > 8) {
+      el("line", {x1:xa, y1:y, x2:xb, y2:y, stroke:"var(--card-dim)", "stroke-width":3, "stroke-linecap":"round"}, g);
+      el("circle", {cx:xa, cy:y, r:4, fill:"var(--card)"}, g);
+      el("circle", {cx:xb, cy:y, r:4, fill:"var(--surface)", stroke:"var(--card)", "stroke-width":2}, g);
+    } else {
+      el("circle", {cx:xa, cy:y, r:4.5, fill:"var(--card)"}, g);
+    }
+    g.onclick = () => openPreview(c.id);
+    g.onmousemove = ev => showTip(ev, c);
+    g.onmouseleave = hideTip;
+  }
+  for (const [s, tgt] of visibleEdges()) {
+    const si = rowIndex.get(s), ti = rowIndex.get(tgt);
+    const sc = allCards.get(s), tc = allCards.get(tgt);
+    const x1 = X(+new Date(sc.createdTime)), y1 = Y(si);
+    const x2 = X(+new Date(tc.createdTime)), y2 = Y(ti);
+    if (Math.max(x1,x2) < GUT || Math.min(x1,x2) > plotW) continue;
+    const dx = Math.max(Math.abs(x2 - x1) * .4, 30);
+    el("path", {d:`M ${x1} ${y1} C ${x1+dx} ${y1}, ${x2-dx} ${y2}, ${x2} ${y2}`,
+      fill:"none", stroke:"var(--link)", "stroke-width":1.5, opacity:.55,
+      "data-s":s, "data-t":tgt, class:"edge"}, edgeLayer);
+    el("path", {d:`M ${x2-7} ${y2-4} L ${x2-1} ${y2} L ${x2-7} ${y2+4}`,
+      fill:"none", stroke:"var(--link)", "stroke-width":1.5, opacity:.55, class:"edge",
+      "data-s":s, "data-t":tgt}, edgeLayer);
+  }
+  plot.onmouseover = ev => {
+    const g = ev.target.closest(".cardrow"); if (!g) return;
+    const id = g.dataset.id;
+    for (const e of plot.querySelectorAll(".edge"))
+      e.setAttribute("opacity", (e.dataset.s === id || e.dataset.t === id) ? 1 : .18);
+  };
+  plot.onmouseout = ev => {
+    if (ev.target.closest(".cardrow"))
+      for (const e of plot.querySelectorAll(".edge")) e.setAttribute("opacity", .55);
+  };
+}
+function truncate(s, n) { return s.length > n ? s.slice(0, n) + "…" : s; }
+
+// ── tooltip ──
+function showTip(ev, c) {
+  const tip = $("tip");
+  tip.innerHTML = `<b></b><div class="d"></div>`;
+  tip.querySelector("b").textContent = c.title || "(無標題)";
+  tip.querySelector(".d").textContent = `建立 ${fmt(c.createdTime)} · 最後編輯 ${fmt(c.lastEditedTime)}`;
+  placeTip(ev);
+}
+function placeTip(ev) {
+  const tip = $("tip");
+  tip.style.display = "block";
+  tip.style.left = Math.min(ev.clientX + 14, innerWidth - 360) + "px";
+  tip.style.top = Math.min(ev.clientY + 14, innerHeight - 120) + "px";
+}
+function hideTip() { $("tip").style.display = "none"; }
+
+// ── 縮放 / 平移 ──
+$("plotwrap").addEventListener("wheel", ev => {
+  if (!ev.ctrlKey || !rows.length) return;
+  ev.preventDefault();
+  const f = ev.deltaY > 0 ? 1.25 : 0.8;
+  const frac = Math.min(Math.max((ev.offsetX - GUT) / (plotW - GUT - 12), 0), 1);
+  const tc = t0 + frac * (t1 - t0);
+  t0 = tc - (tc - t0) * f; t1 = tc + (t1 - tc) * f;
+  render();
+}, {passive:false});
+let dragX = null, dragT = null;
+$("plot").addEventListener("mousedown", ev => { if (ev.offsetX > GUT) { dragX = ev.clientX; dragT = [t0, t1]; } });
+addEventListener("mousemove", ev => {
+  if (dragX === null) return;
+  const dt = (dragX - ev.clientX) / (plotW - GUT - 12) * (dragT[1] - dragT[0]);
+  t0 = dragT[0] + dt; t1 = dragT[1] + dt;
+  render();
+});
+addEventListener("mouseup", () => { dragX = null; });
+$("btn-fit").onclick = () => { fitDomain(); render(); };
+
+// ── 近期活動 ──
+$("act-days").onchange = renderActivity;
+$("act-c").onchange = renderActivity;
+$("act-e").onchange = renderActivity;
+for (const b of $("tb-activity").querySelectorAll("button[data-d]"))
+  b.onclick = () => { $("act-days").value = b.dataset.d; renderActivity(); };
+
+function renderActivity() {
+  if (mode !== "activity" || !idx) return;
+  const days = Math.max(+$("act-days").value || 7, 1);
+  const cutoff = Date.now() - days * 864e5;
+  const wantC = $("act-c").checked, wantE = $("act-e").checked;
+  const items = [];
+  let nC = 0, nE = 0;
+  for (const c of allCards.values()) {
+    const created = +new Date(c.createdTime);
+    const edited = +new Date(c.lastEditedTime || c.createdTime);
+    const isNew = created >= cutoff;
+    const isEdited = edited >= cutoff && !isNew;
+    if (isNew) nC++; else if (isEdited) nE++;
+    if (isNew && wantC) items.push({c, kind:"c", t: created});
+    else if (isEdited && wantE) items.push({c, kind:"e", t: edited});
+  }
+  $("actstat").textContent = `近 ${days} 天：新增 ${nC} 張 · 編輯 ${nE} 張`;
+  items.sort((a,b) => b.t - a.t);
+  const wrap = $("actwrap"); wrap.innerHTML = "";
+  let lastDay = "";
+  for (const it of items) {
+    const day = fmtD(it.t);
+    if (day !== lastDay) {
+      lastDay = day;
+      const h = document.createElement("div"); h.className = "day-h"; h.textContent = day;
+      wrap.appendChild(h);
+    }
+    const row = document.createElement("div"); row.className = "act-row";
+    const badge = document.createElement("span");
+    badge.className = "badge " + it.kind;
+    badge.textContent = it.kind === "c" ? "新增" : "編輯";
+    const title = document.createElement("span");
+    title.className = "act-title"; title.textContent = it.c.title || "(無標題)";
+    const time = document.createElement("span");
+    time.className = "act-time"; time.textContent = fmtT(it.t);
+    row.append(badge, title, time);
+    for (const name of (cardWbs.get(it.c.id) || [])) {
+      const ch = document.createElement("span"); ch.className = "chip";
+      ch.textContent = "▦ " + name; row.appendChild(ch);
+    }
+    for (const name of (cardTags.get(it.c.id) || [])) {
+      const ch = document.createElement("span"); ch.className = "chip";
+      ch.textContent = "# " + name; row.appendChild(ch);
+    }
+    row.onclick = () => openPreview(it.c.id);
+    wrap.appendChild(row);
+  }
+  if (!items.length)
+    wrap.innerHTML = `<div style="color:var(--muted);padding:30px;text-align:center">近 ${days} 天內沒有符合條件的卡片。</div>`;
+}
+
+// ── 增長趨勢 ──
+function descendantsCardSet(kind, rootId) {
+  // kind: "tag" | "wb" — 含所有子孫層，卡片去重
+  const list = kind === "tag" ? idx.tags : idx.whiteboards;
+  const children = new Map();
+  for (const e of list) {
+    if (!e.parent) continue;
+    if (!children.has(e.parent)) children.set(e.parent, []);
+    children.get(e.parent).push(e.id);
+  }
+  const byId = new Map(list.map(e => [e.id, e]));
+  const set = new Set(), stack = [rootId], seen = new Set();
+  while (stack.length) {
+    const id = stack.pop();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    for (const cid of (byId.get(id)?.cardIds || [])) set.add(cid);
+    for (const ch of (children.get(id) || [])) stack.push(ch);
+  }
+  return set;
+}
+function seriesColor(i) {
+  // 前 8 條用驗證過的固定色盤；超過 8 條用黃金角等分色相，不保證色盲可辨識但求彼此有別
+  if (i < PALETTE.length) return PALETTE[i];
+  const hue = (i * 137.508) % 360;
+  return `hsl(${hue.toFixed(1)}, 62%, 60%)`;
+}
+function trendSeries() {
+  const checked = new Set([...document.querySelectorAll("#taglist input:checked, #wblist input:checked")]
+    .map(cb => cb.dataset.key));
+  // 依 checkOrder（勾選順序）決定顏色順序，不會跟已存在的線撞色
+  const ordered = checkOrder.filter(k => checked.has(k));
+  const out = [];
+  ordered.forEach((key, i) => {
+    const [kind, id] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
+    const list = kind === "tag" ? idx.tags : idx.whiteboards;
+    const entry = list.find(e => e.id === id);
+    if (!entry) return;
+    const times = [...descendantsCardSet(kind, id)]
+      .map(cid => allCards.get(cid)).filter(Boolean)
+      .map(c => +new Date(c.createdTime)).sort((a,b) => a - b);
+    out.push({key, kind, id, name: entry.name, times, color: seriesColor(i)});
+  });
+  return out;
+}
+function childrenOf(kind, id) {
+  const list = kind === "tag" ? idx.tags : idx.whiteboards;
+  return list.filter(e => e.parent === id);
+}
+function syncCheckboxes() {
+  const checkedSet = new Set(checkOrder);
+  for (const listId of ["taglist", "wblist"])
+    for (const row of $(listId).children) {
+      const cb = row.querySelector("input");
+      if (!cb) continue;
+      cb.checked = checkedSet.has(row.dataset.key);
+      row.querySelector(".n").textContent = cb.checked ? groupCount(row.dataset.key) + " 張" : "";
+    }
+}
+async function drillInto(kind, id, name) {
+  const kids = childrenOf(kind, id);
+  if (!kids.length) return;
+  trendHistory.push({
+    selected: new Map([...selected].map(([k, v]) => [k, new Set(v)])),
+    checkOrder: [...checkOrder],
+    breadcrumb: [...trendBreadcrumb],
+  });
+  selected = new Map();
+  checkOrder = [];
+  for (const k of kids) await applyGroup(`${kind}:${k.id}`, true);
+  trendBreadcrumb.push(name);
+  syncCheckboxes();
+  onSelectionChange();
+}
+function goBack() {
+  if (!trendHistory.length) return;
+  const snap = trendHistory.pop();
+  selected = snap.selected;
+  checkOrder = snap.checkOrder;
+  trendBreadcrumb = snap.breadcrumb;
+  syncCheckboxes();
+  onSelectionChange();
+}
+$("btn-trend-back").onclick = goBack;
+
+function renderTrend() {
+  if (mode !== "trend" || !idx) return;
+  const series = trendSeries();
+  const svg = $("trend"), legend = $("trend-legend");
+  $("trendstat").textContent = series.length > PALETTE.length
+    ? `共 ${series.length} 條（第 9 條起顏色為自動生成，可能較難分辨）` : (series.length ? `共 ${series.length} 條` : "");
+  $("btn-trend-back").style.display = trendHistory.length ? "" : "none";
+  $("trend-breadcrumb").textContent = trendBreadcrumb.length ? "▸ " + trendBreadcrumb.join(" ▸ ") : "";
+  svg.innerHTML = ""; legend.innerHTML = "";
+  $("trend-empty").style.display = series.length ? "none" : "flex";
+  if (!series.length) return;
+
+  // 圖例
+  for (const s of series) {
+    const lg = document.createElement("span"); lg.className = "lg";
+    lg.innerHTML = `<span class="swatch"></span><b></b><span class="n"></span>`;
+    lg.querySelector(".swatch").style.background = s.color;
+    lg.querySelector("b").textContent = s.name;
+    lg.querySelector(".n").textContent = s.times.length + " 張";
+    if (childrenOf(s.kind, s.id).length) {
+      lg.classList.add("drillable");
+      lg.title = `點擊查看「${s.name}」的子${s.kind === "tag" ? "標籤" : "白板"}`;
+      lg.onclick = () => drillInto(s.kind, s.id, s.name);
+    }
+    legend.appendChild(lg);
+  }
+
+  const W = $("trendwrap").clientWidth, H = svg.clientHeight || 400;
+  svg.setAttribute("width", W); svg.setAttribute("height", H);
+  const ML = 46, MR = 18, MT = 12, MB = 26;
+  const a = Math.min(...series.map(s => s.times[0] ?? Date.now())) - 864e5;
+  const b = Date.now();
+  const yMax = Math.max(...series.map(s => s.times.length), 1) * 1.06;
+  const xs = t => ML + (t - a) / (b - a) * (W - ML - MR);
+  const ys = v => H - MB - v / yMax * (H - MB - MT);
+
+  // y 軸格線（整數刻度）
+  const step = Math.max(1, Math.pow(10, Math.floor(Math.log10(yMax))) *
+    (yMax / Math.pow(10, Math.floor(Math.log10(yMax))) > 5 ? 1 : yMax / Math.pow(10, Math.floor(Math.log10(yMax))) > 2 ? 0.5 : 0.2));
+  for (let v = 0; v <= yMax; v += step) {
+    el("line", {x1:ML, y1:ys(v), x2:W-MR, y2:ys(v), stroke:"var(--grid)"}, svg);
+    const tx = el("text", {x:ML-6, y:ys(v)+4, fill:"var(--muted)", "font-size":11, "text-anchor":"end"}, svg);
+    tx.textContent = Math.round(v);
+  }
+  // x 軸刻度
+  for (const [t, label] of ticks(a, b)) {
+    const x = xs(t);
+    if (x < ML || x > W - MR) continue;
+    el("line", {x1:x, y1:H-MB, x2:x, y2:H-MB+4, stroke:"var(--baseline)"}, svg);
+    const tx = el("text", {x:x, y:H-8, fill:"var(--muted)", "font-size":11, "text-anchor":"middle"}, svg);
+    tx.textContent = label;
+  }
+  el("line", {x1:ML, y1:H-MB, x2:W-MR, y2:H-MB, stroke:"var(--baseline)"}, svg);
+
+  // 折線（累計步階：每張卡建立時 +1，延伸到今天）
+  for (const s of series) {
+    if (!s.times.length) continue;
+    let d = `M ${xs(s.times[0])} ${ys(0)}`;
+    s.times.forEach((t, i) => { d += ` L ${xs(t)} ${ys(i)} L ${xs(t)} ${ys(i+1)}`; });
+    d += ` L ${xs(b)} ${ys(s.times.length)}`;
+    el("path", {d, fill:"none", stroke:s.color, "stroke-width":2, "stroke-linejoin":"round"}, svg);
+    el("circle", {cx:xs(b), cy:ys(s.times.length), r:3.5, fill:s.color}, svg);
+    if (childrenOf(s.kind, s.id).length) {
+      // 透明粗線當點擊熱區，細線本身太窄不好點
+      const hit = el("path", {d, fill:"none", stroke:"transparent", "stroke-width":10, style:"cursor:pointer"}, svg);
+      const ttl = el("title", {}, hit);
+      ttl.textContent = `點擊查看「${s.name}」的子${s.kind === "tag" ? "標籤" : "白板"}`;
+      hit.onclick = () => drillInto(s.kind, s.id, s.name);
+    }
+  }
+
+  // hover 十字線
+  const cross = el("line", {x1:0, y1:MT, x2:0, y2:H-MB, stroke:"var(--muted)", "stroke-dasharray":"3 3", visibility:"hidden"}, svg);
+  const overlay = el("rect", {x:ML, y:MT, width:W-ML-MR, height:H-MB-MT, fill:"transparent"}, svg);
+  overlay.addEventListener("mousemove", ev => {
+    const r = svg.getBoundingClientRect();
+    const t = a + (ev.clientX - r.left - ML) / (W - ML - MR) * (b - a);
+    cross.setAttribute("x1", ev.clientX - r.left); cross.setAttribute("x2", ev.clientX - r.left);
+    cross.setAttribute("visibility", "visible");
+    const tip = $("tip");
+    const counted = series.map(s => {
+      let n = 0;
+      while (n < s.times.length && s.times[n] <= t) n++;
+      return {name: s.name, n, color: s.color};
+    }).sort((x,y) => y.n - x.n);
+    const TIP_MAX = 20;
+    const rowsHtml = counted.slice(0, TIP_MAX)
+      .map(o => `<div class="tr-row"><span class="swatch" style="background:${o.color}"></span>${esc(o.name)}　<b>${o.n}</b></div>`).join("")
+      + (counted.length > TIP_MAX ? `<div class="d">…還有 ${counted.length - TIP_MAX} 條</div>` : "");
+    tip.innerHTML = `<div class="d">${fmtD(t)}</div>` + rowsHtml;
+    placeTip(ev);
+  });
+  overlay.addEventListener("mouseleave", () => { cross.setAttribute("visibility", "hidden"); hideTip(); });
+}
+
+// ── 預覽 ──
+async function openPreview(id) {
+  const c = allCards.get(id);
+  const pv = $("preview"), body = $("pv-body");
+  pv.classList.add("open");
+  body.innerHTML = "<h3></h3><div class='d'></div><div class='row' style='margin-bottom:8px'><button id='pv-open'>在 Heptabase 開啟 ↗</button></div><pre>讀取中…</pre>";
+  body.querySelector("h3").textContent = c.title || "(無標題)";
+  body.querySelector(".d").textContent = `建立 ${fmt(c.createdTime)} · 最後編輯 ${fmt(c.lastEditedTime)}`;
+  body.querySelector("#pv-open").onclick = () => api("/api/open?id=" + id).catch(e => alert(e.message));
+  const out = (links.get(id) || []).filter(t => allCards.has(t));
+  const incoming = [...links.entries()].filter(([s,ts]) => ts.includes(id) && selected.has(s)).map(([s]) => s);
+  let lk = "";
+  if (out.length) lk += `<div class="lk-h">引用 →</div><div class="links">${out.map(a => `<a data-id="${a}">${esc(allCards.get(a).title)}</a>`).join("")}</div>`;
+  if (incoming.length) lk += `<div class="lk-h">← 被引用</div><div class="links">${incoming.map(a => `<a data-id="${a}">${esc(allCards.get(a).title)}</a>`).join("")}</div>`;
+  try {
+    const d = c.objectType === "note" ? await api("/api/preview?id=" + id) : {text: "（" + c.objectType + " 類型卡片，無文字預覽）"};
+    body.querySelector("pre").remove();
+    const pre = document.createElement("pre");
+    pre.textContent = d.text || "（空白卡片）";
+    body.appendChild(pre);
+    body.insertAdjacentHTML("beforeend", lk);
+    for (const a of body.querySelectorAll(".links a"))
+      a.onclick = () => { openPreview(a.dataset.id); flashRow(a.dataset.id); };
+  } catch (e) { const p = body.querySelector("pre"); if (p) p.textContent = "讀取失敗：" + e.message; }
+}
+function esc(s) { const d = document.createElement("div"); d.textContent = s || "(無標題)"; return d.innerHTML; }
+function flashRow(id) {
+  const i = rowIndex.get(id);
+  if (i === undefined) return;
+  $("plotwrap").scrollTo({top: Math.max(i * ROWH - 150, 0), behavior: "smooth"});
+}
+$("pv-close").onclick = () => $("preview").classList.remove("open");
+
+// ── 其他控制 ──
+$("btn-clear").onclick = () => {
+  selected.clear(); checkOrder = []; trendHistory = []; trendBreadcrumb = [];
+  for (const cb of document.querySelectorAll("#taglist input, #wblist input, #searchlist input")) cb.checked = false;
+  for (const nEl of document.querySelectorAll("#taglist .n, #wblist .n")) nEl.textContent = "";
+  onSelectionChange();
+};
+$("opt-sort").onchange = () => { computeRows(); render(); };
+$("opt-links").onchange = () => { if ($("opt-links").checked) fetchLinks(); else render(); };
+$("btn-refresh").onclick = () => {
+  loadLibrary(true).then(loadTags).then(loadWhiteboards)
+    .then(() => { if (idx) return ensureIndex(true); })
+    .then(() => { if (mode === "activity") renderActivity(); if (mode === "trend") renderTrend(); });
+};
+addEventListener("resize", () => { render(); renderTrend(); });
+
+// ── 啟動 ──
+loadLibrary().then(() => Promise.all([loadTags(), loadWhiteboards()]))
+  .then(() => ensureIndex())   // 背景建索引：勾選群組即含子孫、活動/趨勢模式即開即用
+  .catch(e => { $("libstat").textContent = "連不上 Heptabase CLI：" + e.message + "（請先開啟 Heptabase 桌面版）"; });
+</script>
