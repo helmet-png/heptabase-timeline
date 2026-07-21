@@ -42,7 +42,8 @@ def log(*a):
 
 def hb(*args):
     """執行 Heptabase CLI，回傳 (parsed_json, raw_stdout)。"""
-    p = subprocess.run(["cmd.exe", "/c", HB, *args], capture_output=True)
+    p = subprocess.run(["cmd.exe", "/c", HB, *args], capture_output=True,
+                        creationflags=subprocess.CREATE_NO_WINDOW)
     out = p.stdout.decode("utf-8", "replace")
     if p.returncode != 0:
         msg = out.strip() or p.stderr.decode("utf-8", "replace").strip()
